@@ -41,17 +41,18 @@ def load(path):
     return df.reset_index(drop=True)
 
 
-def find_baseline(df):
-    """First non-crash run with a real val_bpb.
+def drop_crashes(df):
+    """Drop crashed runs and reset the index, like analysis.ipynb does.
 
-    program.md logs crashes as val_bpb = 0.000000, so using df.iloc[0]
-    blindly would report a baseline of 0 if the very first run crashed.
+    program.md logs crashes as val_bpb = 0.000000, so they must be removed
+    before picking a baseline. Resetting the index keeps experiment numbers
+    dense, so the plot x-axis has no gaps where crashes used to be.
     """
-    ok = df[(df["status"] != "CRASH") & (df["val_bpb"] > 0)]
-    return None if ok.empty else ok.index[0]
+    valid = df[(df["status"] != "CRASH") & (df["val_bpb"] > 0)]
+    return valid.reset_index(drop=True)
 
 
-def print_summary(df, top):
+def print_summary(df, valid, top):
     counts = df["status"].value_counts()
     n_keep = int(counts.get("KEEP", 0))
     n_discard = int(counts.get("DISCARD", 0))
@@ -63,17 +64,18 @@ def print_summary(df, top):
     if n_decided:
         print(f"Keep rate: {n_keep}/{n_decided} = {n_keep / n_decided:.1%}")
 
-    base_idx = find_baseline(df)
-    kept = df[(df["status"] == "KEEP") & (df["val_bpb"] > 0)]
-    if base_idx is None or kept.empty:
+    kept = valid[valid["status"] == "KEEP"]
+    if valid.empty or kept.empty:
         print("\nNo kept experiments yet, nothing more to summarize.")
         return None, None
 
-    baseline = df.loc[base_idx, "val_bpb"]
+    # Baseline = first non-crash run with a real val_bpb (not iloc[0] of raw
+    # data, which would be 0 if the very first run crashed).
+    baseline = valid.iloc[0]["val_bpb"]
     best_row = kept.loc[kept["val_bpb"].idxmin()]
     gain = baseline - best_row["val_bpb"]
 
-    print(f"\nBaseline val_bpb: {baseline:.6f}  (experiment #{base_idx})")
+    print(f"\nBaseline val_bpb: {baseline:.6f}  (experiment #{valid.index[0]})")
     print(f"Best val_bpb:     {best_row['val_bpb']:.6f}  (experiment #{best_row.name})")
     print(f"Improvement:      {gain:.6f} ({gain / baseline * 100:.2f}%)")
     print(f"Best change:      {best_row['description']}")
@@ -98,12 +100,11 @@ def print_summary(df, top):
     return baseline, best_row["val_bpb"]
 
 
-def plot(df, baseline, best, out="progress.png"):
+def plot(df, valid, baseline, best, out="progress.png"):
     import matplotlib
     matplotlib.use("Agg")  # works on headless machines
     import matplotlib.pyplot as plt
 
-    valid = df[(df["status"] != "CRASH") & (df["val_bpb"] > 0)]
     near = valid[valid["val_bpb"] <= baseline + 0.0005]
     disc = near[near["status"] == "DISCARD"]
     kept = valid[valid["status"] == "KEEP"]
@@ -144,9 +145,10 @@ def main():
     args = p.parse_args()
 
     df = load(args.path)
-    baseline, best = print_summary(df, args.top)
+    valid = drop_crashes(df)
+    baseline, best = print_summary(df, valid, args.top)
     if baseline is not None and not args.no_plot:
-        plot(df, baseline, best)
+        plot(df, valid, baseline, best)
 
 
 if __name__ == "__main__":
